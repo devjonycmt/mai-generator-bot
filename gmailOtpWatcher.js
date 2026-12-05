@@ -107,7 +107,6 @@ function isForwardingConfirmationMail(subject = "", body = "") {
   );
 }
 
-// শুধুমাত্র Telegram এবং WhatsApp থেকে আসা মেইলকে অনুমোদন দেওয়া
 function isAllowedOtpSource(fromHeader = "", subject = "", bodyText = "") {
   const fromLower = String(fromHeader || "").toLowerCase();
   const subjectLower = String(subject || "").toLowerCase();
@@ -159,60 +158,44 @@ function extractOtpCode(subject = "", body = "") {
 
 function extractAllEmails(text = "") {
   const matches = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [];
-  return [...new Set(matches.map((m) => normalizeEmail(m)))];
+  const rawSet = matches.map((m) => m.trim().toLowerCase());
+  const normSet = matches.map((m) => normalizeEmail(m));
+  return [...new Set([...rawSet, ...normSet])];
 }
 
-// ইউজারের সেট করা Gmail অনুযায়ী সঠিক ইউজার খুঁজে বের করা
-async function resolveForwardingUser(candidateEmails, fullRawText = "") {
+async function resolveForwardingUser(candidateEmails, fullText = "") {
   const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
-  const lowerFullText = String(fullRawText || "").toLowerCase();
+  const lowerText = String(fullText || "").toLowerCase();
 
-  // ডাটাবেজ থেকে সব অ্যাক্টিভ ইউজার আনা যাদের base_email সেট করা আছে
   const { data: users, error } = await supabase
     .from("bot_users")
-    .select("*")
-    .eq("is_blocked", false);
+    .select("telegram_id, base_email, is_blocked");
 
-  if (!error && Array.isArray(users)) {
-    // ১. যেসব ইউজারের base_email !== jonypay431@gmail.com তাদের মধ্যে candidateEmails ম্যাচ করা
-    for (const u of users) {
-      if (!u.base_email) continue;
-      const normUserMail = normalizeEmail(u.base_email);
-      if (normUserMail === baseReceivingMail) continue;
+  if (error) {
+    console.error("[FWD] bot_users query error:", error.message);
+    return { telegramId: null, userMail: null };
+  }
 
-      if (
-        candidateEmails.includes(normUserMail) ||
-        lowerFullText.includes(String(u.base_email).trim().toLowerCase()) ||
-        lowerFullText.includes(normUserMail)
-      ) {
-        return {
-          telegramId: Number(u.telegram_id),
-          userMail: u.base_email,
-        };
-      }
-    }
+  for (const u of users || []) {
+    if (!u.base_email || u.is_blocked) continue;
+    const exactMail = String(u.base_email).trim().toLowerCase();
+    const normMail = normalizeEmail(u.base_email);
+    if (normMail === baseReceivingMail) continue;
 
-    // ২. যদি কোনো কারণে মেইলে ইউজারের ইমেইল না থাকে, তবে সর্বশেষ যে ইউজার base_email সেট করেছেন তাকে নেওয়া
-    const nonAdminMailUsers = users.filter(
-      (u) => u.base_email && normalizeEmail(u.base_email) !== baseReceivingMail,
-    );
-    if (nonAdminMailUsers.length > 0) {
-      nonAdminMailUsers.sort((a, b) => {
-        const tA = new Date(a.updated_at || a.created_at || 0).getTime();
-        const tB = new Date(b.updated_at || b.created_at || 0).getTime();
-        return tB - tA;
-      });
+    if (
+      candidateEmails.includes(exactMail) ||
+      candidateEmails.includes(normMail) ||
+      lowerText.includes(exactMail) ||
+      lowerText.includes(normMail)
+    ) {
       return {
-        telegramId: Number(nonAdminMailUsers[0].telegram_id),
-        userMail: nonAdminMailUsers[0].base_email,
+        telegramId: Number(u.telegram_id),
+        userMail: u.base_email,
       };
     }
   }
 
-  return {
-    telegramId: null,
-    userMail: null,
-  };
+  return { telegramId: null, userMail: null };
 }
 
 async function resolveOwnerTelegramId(candidateEmails, fallbackAdminId) {
@@ -229,18 +212,7 @@ async function resolveOwnerTelegramId(candidateEmails, fallbackAdminId) {
 
   const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
   for (const addr of candidateEmails) {
-    if (!addr || addr === baseReceivingMail) continue;
-    const ownerUser = await findUserByBaseEmail(addr);
-    if (ownerUser && !ownerUser.is_blocked) {
-      return {
-        emailRecord: null,
-        telegramId: Number(ownerUser.telegram_id),
-        matchedAddress: addr,
-      };
-    }
-  }
-
-  for (const addr of candidateEmails) {
+    if (!addr || normalizeEmail(addr) === baseReceivingMail) continue;
     const ownerUser = await findUserByBaseEmail(addr);
     if (ownerUser && !ownerUser.is_blocked) {
       return {
@@ -323,16 +295,23 @@ async function pollInboxForOtps(bot) {
 
     const { rawCombined, cleanText } = extractRawAndCleanText(payload);
 
-    const allHeaderAndBodyText = `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${replyToHeader} ${fromHeader} ${subject} ${cleanText} ${rawCombined}`;
-    const candidateEmails = extractAllEmails(allHeaderAndBodyText);
+    const allText = `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${replyToHeader} ${fromHeader} ${subject} ${cleanText} ${rawCombined}`;
+    const candidateEmails = extractAllEmails(allText);
 
-    // ১. Gmail Forwarding Confirmation মেইল হলে ইউজারের সেট করা Gmail অনুযায়ী ইউজার ও Admin উভয় বটে লিংক পাঠানো
     if (isForwardingConfirmationMail(subject, cleanText)) {
       const confirmLink = extractForwardingLink(rawCombined, cleanText);
       const confirmCode = extractForwardingCode(`${subject}\n${cleanText}`);
 
       const { telegramId: targetUserId, userMail: targetMail } =
-        await resolveForwardingUser(candidateEmails, allHeaderAndBodyText);
+        await resolveForwardingUser(candidateEmails, allText);
+
+      console.log("[FWD]", {
+        msgId,
+        targetUserId,
+        targetMail,
+        adminIds,
+        hasLink: Boolean(confirmLink),
+      });
 
       await recordOtpAndUpdateEmail({
         gmailMessageId: msgId,
@@ -352,7 +331,7 @@ async function pollInboxForOtps(bot) {
           `🔗 <b>${botTitle}</b>\n` +
           `<i>Gmail Forwarding Confirmation</i>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-          `📧 <b>User Mail:</b> <code>${escapeHtml(displayMail)}</code>\n` +
+          `📧 <b>Mail:</b> <code>${escapeHtml(displayMail)}</code>\n` +
           (confirmCode
             ? `🔢 <b>Confirm Code:</b> <code>${escapeHtml(confirmCode)}</code>\n`
             : "") +
@@ -364,24 +343,21 @@ async function pollInboxForOtps(bot) {
           ...new Set([...(targetUserId ? [targetUserId] : []), ...adminIds]),
         ];
         for (const uid of recipients) {
-          await bot
-            .sendMessage(uid, fwdMsg, {
+          try {
+            await bot.sendMessage(uid, fwdMsg, {
               parse_mode: "HTML",
               disable_web_page_preview: true,
-            })
-            .catch((err) => {
-              console.error(
-                `Failed to send forwarding link to ${uid}:`,
-                err.message || err,
-              );
             });
+            console.log("[FWD] Sent to:", uid);
+          } catch (err) {
+            console.error("[FWD] Failed to send to:", uid, err.message || err);
+          }
         }
       }
 
       continue;
     }
 
-    // ২. শুধুমাত্র Telegram ও WhatsApp থেকে আসা মেইল চেক করা; অন্য কোনো সোর্স হলে স্কিপ করা
     if (!isAllowedOtpSource(fromHeader, subject, cleanText)) {
       continue;
     }
