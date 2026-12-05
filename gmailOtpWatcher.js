@@ -2,6 +2,7 @@ require("dotenv").config();
 const { google } = require("googleapis");
 const { normalizeEmail } = require("./emailGenerator");
 const {
+  supabase,
   isMessageProcessed,
   findEmailByNormalized,
   findUserByBaseEmail,
@@ -161,11 +162,10 @@ function extractAllEmails(text = "") {
   return [...new Set(matches.map((m) => normalizeEmail(m)))];
 }
 
-// Forwarding Confirmation মেইলের জন্য যে ইউজার forward সেট করেছেন তার base_email খুঁজে বের করা
+// Forwarding Confirmation মেইলের জন্য ইউজার খুঁজে বের করা (fallback: সর্বশেষ Gmail সেট করা ইউজার)
 async function resolveForwardingUser(candidateEmails) {
   const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
 
-  // ১. প্রথমে baseReceivingMail বাদ দিয়ে অন্যান্য ইমেইল চেক করা (যেমন: jonyislam9577@gmail.com)
   for (const addr of candidateEmails) {
     if (!addr || addr === baseReceivingMail) continue;
     const foundUser = await findUserByBaseEmail(addr);
@@ -177,7 +177,6 @@ async function resolveForwardingUser(candidateEmails) {
     }
   }
 
-  // ২. কোনো ইউজার না পাওয়া গেলে সব ইমেইল চেক করা
   for (const addr of candidateEmails) {
     if (!addr) continue;
     const foundUser = await findUserByBaseEmail(addr);
@@ -187,6 +186,22 @@ async function resolveForwardingUser(candidateEmails) {
         userMail: foundUser.base_email,
       };
     }
+  }
+
+  // সরাসরি মেইলে ইউজারের অ্যাড্রেস না পাওয়া গেলে সাম্প্রতিক Gmail সেট করা ইউজারকে নেওয়া
+  const { data: recentUsers } = await supabase
+    .from("bot_users")
+    .select("telegram_id, base_email")
+    .not("base_email", "is", null)
+    .eq("is_blocked", false)
+    .order("email_set_at", { ascending: false })
+    .limit(1);
+
+  if (recentUsers && recentUsers.length > 0) {
+    return {
+      telegramId: Number(recentUsers[0].telegram_id),
+      userMail: recentUsers[0].base_email,
+    };
   }
 
   return {
@@ -272,8 +287,8 @@ async function pollInboxForOtps(bot) {
   if (messages.length === 0) return;
 
   const admins = await getAdminList();
-  const primaryAdminId =
-    admins.length > 0 ? Number(admins[0].telegram_id) : null;
+  const adminIds = admins.map((a) => Number(a.telegram_id)).filter(Boolean);
+  const primaryAdminId = adminIds.length > 0 ? adminIds[0] : null;
   const botTitle = escapeHtml(process.env.BOT_NAME || "NEXA Mail OTP Bot");
 
   for (const item of messages) {
@@ -306,7 +321,7 @@ async function pollInboxForOtps(bot) {
       `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${fromHeader} ${cleanText} ${rawCombined}`,
     );
 
-    // ১. Gmail Forwarding Confirmation মেইল হলে সংশ্লিষ্ট ইউজারকে লিংক পাঠানো
+    // ১. Gmail Forwarding Confirmation মেইল হলে User ও Admin উভয় বটে লিংক পাঠানো
     if (isForwardingConfirmationMail(subject, cleanText)) {
       const confirmLink = extractForwardingLink(rawCombined, cleanText);
       const confirmCode = extractForwardingCode(`${subject}\n${cleanText}`);
@@ -321,16 +336,18 @@ async function pollInboxForOtps(bot) {
         fromAddress: fromHeader,
         subject,
         otpCode: confirmCode || "FWD_LINK",
-        deliveredTo: targetUserId,
+        deliveredTo: targetUserId || primaryAdminId,
       });
 
-      if (targetUserId && confirmLink) {
+      if (confirmLink) {
+        const displayMail =
+          targetMail || toHeader || process.env.BASE_GMAIL || "Gmail";
         const fwdMsg =
           `━━━━━━━━━━━━━━━━━━━━━━\n` +
           `🔗 <b>${botTitle}</b>\n` +
           `<i>Gmail Forwarding Confirmation</i>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-          `📧 <b>Your Mail:</b> <code>${escapeHtml(targetMail)}</code>\n` +
+          `📧 <b>Mail:</b> <code>${escapeHtml(displayMail)}</code>\n` +
           (confirmCode
             ? `🔢 <b>Confirm Code:</b> <code>${escapeHtml(confirmCode)}</code>\n`
             : "") +
@@ -338,12 +355,17 @@ async function pollInboxForOtps(bot) {
           `<code>${escapeHtml(confirmLink)}</code>\n\n` +
           `<i>লিংকটি ব্রাউজারে ওপেন করে Forwarding কনফার্ম করুন।</i>`;
 
-        await bot
-          .sendMessage(targetUserId, fwdMsg, {
-            parse_mode: "HTML",
-            disable_web_page_preview: true,
-          })
-          .catch(() => {});
+        const recipients = [
+          ...new Set([...(targetUserId ? [targetUserId] : []), ...adminIds]),
+        ];
+        for (const uid of recipients) {
+          await bot
+            .sendMessage(uid, fwdMsg, {
+              parse_mode: "HTML",
+              disable_web_page_preview: true,
+            })
+            .catch(() => {});
+        }
       }
 
       continue;
