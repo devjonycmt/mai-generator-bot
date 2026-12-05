@@ -162,46 +162,51 @@ function extractAllEmails(text = "") {
   return [...new Set(matches.map((m) => normalizeEmail(m)))];
 }
 
-// Forwarding Confirmation মেইলের জন্য ইউজার খুঁজে বের করা
-async function resolveForwardingUser(candidateEmails) {
+// ইউজারের সেট করা Gmail অনুযায়ী সঠিক ইউজার খুঁজে বের করা
+async function resolveForwardingUser(candidateEmails, fullRawText = "") {
   const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
+  const lowerFullText = String(fullRawText || "").toLowerCase();
 
-  for (const addr of candidateEmails) {
-    if (!addr || addr === baseReceivingMail) continue;
-    const foundUser = await findUserByBaseEmail(addr);
-    if (foundUser && !foundUser.is_blocked) {
-      return {
-        telegramId: Number(foundUser.telegram_id),
-        userMail: foundUser.base_email,
-      };
-    }
-  }
-
-  for (const addr of candidateEmails) {
-    if (!addr) continue;
-    const foundUser = await findUserByBaseEmail(addr);
-    if (foundUser && !foundUser.is_blocked) {
-      return {
-        telegramId: Number(foundUser.telegram_id),
-        userMail: foundUser.base_email,
-      };
-    }
-  }
-
-  // মেইলে ইমেইল না থাকলে সর্বশেষ Gmail সেট করা ইউজারকে নেওয়া
-  const { data: recentUsers } = await supabase
+  // ডাটাবেজ থেকে সব অ্যাক্টিভ ইউজার আনা যাদের base_email সেট করা আছে
+  const { data: users, error } = await supabase
     .from("bot_users")
-    .select("telegram_id, base_email")
-    .not("base_email", "is", null)
-    .eq("is_blocked", false)
-    .order("email_set_at", { ascending: false })
-    .limit(1);
+    .select("*")
+    .eq("is_blocked", false);
 
-  if (recentUsers && recentUsers.length > 0) {
-    return {
-      telegramId: Number(recentUsers[0].telegram_id),
-      userMail: recentUsers[0].base_email,
-    };
+  if (!error && Array.isArray(users)) {
+    // ১. যেসব ইউজারের base_email !== jonypay431@gmail.com তাদের মধ্যে candidateEmails ম্যাচ করা
+    for (const u of users) {
+      if (!u.base_email) continue;
+      const normUserMail = normalizeEmail(u.base_email);
+      if (normUserMail === baseReceivingMail) continue;
+
+      if (
+        candidateEmails.includes(normUserMail) ||
+        lowerFullText.includes(String(u.base_email).trim().toLowerCase()) ||
+        lowerFullText.includes(normUserMail)
+      ) {
+        return {
+          telegramId: Number(u.telegram_id),
+          userMail: u.base_email,
+        };
+      }
+    }
+
+    // ২. যদি কোনো কারণে মেইলে ইউজারের ইমেইল না থাকে, তবে সর্বশেষ যে ইউজার base_email সেট করেছেন তাকে নেওয়া
+    const nonAdminMailUsers = users.filter(
+      (u) => u.base_email && normalizeEmail(u.base_email) !== baseReceivingMail,
+    );
+    if (nonAdminMailUsers.length > 0) {
+      nonAdminMailUsers.sort((a, b) => {
+        const tA = new Date(a.updated_at || a.created_at || 0).getTime();
+        const tB = new Date(b.updated_at || b.created_at || 0).getTime();
+        return tB - tA;
+      });
+      return {
+        telegramId: Number(nonAdminMailUsers[0].telegram_id),
+        userMail: nonAdminMailUsers[0].base_email,
+      };
+    }
   }
 
   return {
@@ -312,22 +317,22 @@ async function pollInboxForOtps(bot) {
     const toHeader = getHeader("To");
     const deliveredToHeader = getHeader("Delivered-To");
     const xForwardedForHeader = getHeader("X-Forwarded-For");
+    const replyToHeader = getHeader("Reply-To");
     const fromHeader = getHeader("From");
     const subject = getHeader("Subject");
 
     const { rawCombined, cleanText } = extractRawAndCleanText(payload);
 
-    const candidateEmails = extractAllEmails(
-      `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${fromHeader} ${cleanText} ${rawCombined}`,
-    );
+    const allHeaderAndBodyText = `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${replyToHeader} ${fromHeader} ${subject} ${cleanText} ${rawCombined}`;
+    const candidateEmails = extractAllEmails(allHeaderAndBodyText);
 
-    // ১. Gmail Forwarding Confirmation মেইল হলে User ও Admin উভয় বটে লিংক পাঠানো
+    // ১. Gmail Forwarding Confirmation মেইল হলে ইউজারের সেট করা Gmail অনুযায়ী ইউজার ও Admin উভয় বটে লিংক পাঠানো
     if (isForwardingConfirmationMail(subject, cleanText)) {
       const confirmLink = extractForwardingLink(rawCombined, cleanText);
       const confirmCode = extractForwardingCode(`${subject}\n${cleanText}`);
 
       const { telegramId: targetUserId, userMail: targetMail } =
-        await resolveForwardingUser(candidateEmails);
+        await resolveForwardingUser(candidateEmails, allHeaderAndBodyText);
 
       await recordOtpAndUpdateEmail({
         gmailMessageId: msgId,
@@ -347,7 +352,7 @@ async function pollInboxForOtps(bot) {
           `🔗 <b>${botTitle}</b>\n` +
           `<i>Gmail Forwarding Confirmation</i>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-          `📧 <b>Mail:</b> <code>${escapeHtml(displayMail)}</code>\n` +
+          `📧 <b>User Mail:</b> <code>${escapeHtml(displayMail)}</code>\n` +
           (confirmCode
             ? `🔢 <b>Confirm Code:</b> <code>${escapeHtml(confirmCode)}</code>\n`
             : "") +
