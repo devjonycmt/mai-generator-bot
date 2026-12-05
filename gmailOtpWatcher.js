@@ -162,7 +162,7 @@ function extractAllEmails(text = "") {
   return [...new Set(matches.map((m) => normalizeEmail(m)))];
 }
 
-// Forwarding Confirmation মেইলের জন্য ইউজার খুঁজে বের করা (fallback: সর্বশেষ Gmail সেট করা ইউজার)
+// Forwarding Confirmation মেইলের জন্য ইউজার খুঁজে বের করা
 async function resolveForwardingUser(candidateEmails) {
   const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
 
@@ -188,7 +188,7 @@ async function resolveForwardingUser(candidateEmails) {
     }
   }
 
-  // সরাসরি মেইলে ইউজারের অ্যাড্রেস না পাওয়া গেলে সাম্প্রতিক Gmail সেট করা ইউজারকে নেওয়া
+  // মেইলে ইমেইল না থাকলে সর্বশেষ Gmail সেট করা ইউজারকে নেওয়া
   const { data: recentUsers } = await supabase
     .from("bot_users")
     .select("telegram_id, base_email")
@@ -364,7 +364,12 @@ async function pollInboxForOtps(bot) {
               parse_mode: "HTML",
               disable_web_page_preview: true,
             })
-            .catch(() => {});
+            .catch((err) => {
+              console.error(
+                `Failed to send forwarding link to ${uid}:`,
+                err.message || err,
+              );
+            });
         }
       }
 
