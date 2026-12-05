@@ -161,6 +161,40 @@ function extractAllEmails(text = "") {
   return [...new Set(matches.map((m) => normalizeEmail(m)))];
 }
 
+// Forwarding Confirmation মেইলের জন্য যে ইউজার forward সেট করেছেন তার base_email খুঁজে বের করা
+async function resolveForwardingUser(candidateEmails) {
+  const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
+
+  // ১. প্রথমে baseReceivingMail বাদ দিয়ে অন্যান্য ইমেইল চেক করা (যেমন: jonyislam9577@gmail.com)
+  for (const addr of candidateEmails) {
+    if (!addr || addr === baseReceivingMail) continue;
+    const foundUser = await findUserByBaseEmail(addr);
+    if (foundUser && !foundUser.is_blocked) {
+      return {
+        telegramId: Number(foundUser.telegram_id),
+        userMail: foundUser.base_email,
+      };
+    }
+  }
+
+  // ২. কোনো ইউজার না পাওয়া গেলে সব ইমেইল চেক করা
+  for (const addr of candidateEmails) {
+    if (!addr) continue;
+    const foundUser = await findUserByBaseEmail(addr);
+    if (foundUser && !foundUser.is_blocked) {
+      return {
+        telegramId: Number(foundUser.telegram_id),
+        userMail: foundUser.base_email,
+      };
+    }
+  }
+
+  return {
+    telegramId: null,
+    userMail: null,
+  };
+}
+
 async function resolveOwnerTelegramId(candidateEmails, fallbackAdminId) {
   for (const addr of candidateEmails) {
     const found = await findEmailByNormalized(addr);
@@ -169,6 +203,19 @@ async function resolveOwnerTelegramId(candidateEmails, fallbackAdminId) {
         emailRecord: found,
         telegramId: Number(found.assigned_to),
         matchedAddress: found.generated_email,
+      };
+    }
+  }
+
+  const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
+  for (const addr of candidateEmails) {
+    if (!addr || addr === baseReceivingMail) continue;
+    const ownerUser = await findUserByBaseEmail(addr);
+    if (ownerUser && !ownerUser.is_blocked) {
+      return {
+        emailRecord: null,
+        telegramId: Number(ownerUser.telegram_id),
+        matchedAddress: addr,
       };
     }
   }
@@ -184,10 +231,9 @@ async function resolveOwnerTelegramId(candidateEmails, fallbackAdminId) {
     }
   }
 
-  const baseGmailNormalized = normalizeEmail(process.env.BASE_GMAIL || "");
   if (
-    baseGmailNormalized &&
-    candidateEmails.includes(baseGmailNormalized) &&
+    baseReceivingMail &&
+    candidateEmails.includes(baseReceivingMail) &&
     fallbackAdminId
   ) {
     return {
@@ -257,7 +303,7 @@ async function pollInboxForOtps(bot) {
     const { rawCombined, cleanText } = extractRawAndCleanText(payload);
 
     const candidateEmails = extractAllEmails(
-      `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${fromHeader} ${cleanText}`,
+      `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${fromHeader} ${cleanText} ${rawCombined}`,
     );
 
     // ১. Gmail Forwarding Confirmation মেইল হলে সংশ্লিষ্ট ইউজারকে লিংক পাঠানো
@@ -265,17 +311,8 @@ async function pollInboxForOtps(bot) {
       const confirmLink = extractForwardingLink(rawCombined, cleanText);
       const confirmCode = extractForwardingCode(`${subject}\n${cleanText}`);
 
-      let targetUserId = null;
-      let targetMail = null;
-
-      for (const addr of candidateEmails) {
-        const foundUser = await findUserByBaseEmail(addr);
-        if (foundUser && !foundUser.is_blocked) {
-          targetUserId = Number(foundUser.telegram_id);
-          targetMail = foundUser.base_email;
-          break;
-        }
-      }
+      const { telegramId: targetUserId, userMail: targetMail } =
+        await resolveForwardingUser(candidateEmails);
 
       await recordOtpAndUpdateEmail({
         gmailMessageId: msgId,
