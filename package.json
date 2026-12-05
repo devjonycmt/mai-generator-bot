@@ -1,0 +1,16 @@
+{
+  "name": "nexa-mail-otp-bot",
+  "version": "1.0.0",
+  "description": "NEXA Mail Otp Bot with Gmail API, Supabase and Telegram Bot API",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "token": "node getRefreshToken.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "dotenv": "^16.4.5",
+    "googleapis": "^140.0.0",
+    "node-telegram-bot-api": "^0.66.0"
+  }
+}
