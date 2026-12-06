@@ -61,7 +61,7 @@ function buildGeneratedMailKeyboard(recordId) {
     inline_keyboard: [
       [
         { text: "🔄 Refresh OTP", callback_data: `mail_ref_${recordId}` },
-        { text: "✨ New Generate Mail", callback_data: `mail_new_${recordId}` },
+        { text: "✨ New Mail", callback_data: `mail_new_${recordId}` },
       ],
     ],
   };
@@ -69,29 +69,24 @@ function buildGeneratedMailKeyboard(recordId) {
 
 function buildGeneratedMailMessage({
   generatedEmail,
-  baseEmail,
   otpCode = null,
   statusLine = null,
 }) {
-  const otpSection = otpCode
-    ? `\n🔢 <b>OTP Code:</b> <code>${escapeHtml(otpCode)}</code>\n`
-    : `\n⏳ <b>OTP Status:</b> <i>Waiting for OTP...</i>\n`;
+  const otpLine = otpCode
+    ? `🔐 <b>OTP Code:</b> <code>${escapeHtml(otpCode)}</code>`
+    : `⏳ <b>Status:</b> <i>Waiting for OTP...</i>`;
 
-  const statusSection = statusLine
-    ? `\n<i>${escapeHtml(statusLine)}</i>\n`
-    : "";
+  const syncLine = statusLine ? `\n🛰️ <i>${escapeHtml(statusLine)}</i>` : "";
 
   return (
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `✅ <b>Mail Generated Successfully</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-    `📧 <b>Generated Mail:</b>\n` +
+    `✦ <b>${escapeHtml(botName)}</b>\n` +
+    `────────────────────\n` +
+    `📧 <b>Generated Mail</b>\n` +
     `<code>${escapeHtml(generatedEmail)}</code>\n\n` +
-    `📥 <b>Base Mail:</b> <code>${escapeHtml(baseEmail)}</code>\n` +
-    `🔄 <b>Forward To:</b> <code>${escapeHtml(forwardTargetMail)}</code>\n` +
-    `${otpSection}` +
-    `${statusSection}\n` +
-    `<i>এই মেইলে OTP এলে সাথে সাথে এখানে চলে আসবে।</i>`
+    `${otpLine}` +
+    `${syncLine}\n` +
+    `────────────────────\n` +
+    `<i>OTP এলে সাথে সাথে এখানে আপডেট হবে।</i>`
   );
 }
 
@@ -116,7 +111,7 @@ async function findLatestOtpForGeneratedMail(record) {
 
   const { data: logs } = await supabase
     .from("otp_logs")
-    .select("otp_code, to_address, created_at")
+    .select("otp_code, to_address, delivered_to, created_at")
     .order("created_at", { ascending: false })
     .limit(20);
 
@@ -179,10 +174,9 @@ function mainKeyboard(isAdmin) {
 
 function sendForwardingGuide(chatId) {
   const guideText =
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `📖 <b>${escapeHtml(botName)}</b>\n` +
+    `✦ <b>${escapeHtml(botName)}</b>\n` +
     `<i>Forwarding &amp; Setup Guide</i>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `────────────────────\n\n` +
     `<b>১. নিজের Gmail সেট করুন</b>\n` +
     `<i>✉️ Set My Gmail</i> চাপুন অথবা লিখুন:\n` +
     `<code>/setmail yourmail@gmail.com</code>\n\n` +
@@ -200,7 +194,7 @@ function sendForwardingGuide(chatId) {
     `• <b>✨ Generate Mail</b> চাপলে Case Variation তৈরি হবে\n` +
     `• OTP এলে সাথে সাথে বটে পাবেন এবং <b>📬 My Mails</b> থেকে হিস্ট্রি দেখবেন\n\n` +
     `💡 <i>টিপস: মোবাইলে ব্রাউজারে <b>Desktop site</b> অন করে Gmail খুললে সেটিংস সহজে পাওয়া যায়।</i>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━`;
+    `────────────────────`;
 
   return bot.sendMessage(chatId, guideText, {
     parse_mode: "HTML",
@@ -212,9 +206,8 @@ async function promptBroadcastMessage(chatId, adminId) {
   awaitingBroadcastInput.add(Number(adminId));
   return bot.sendMessage(
     chatId,
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `📢 <b>BROADCAST MESSAGE</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `📢 <b>BROADCAST MESSAGE</b>\n` +
+      `────────────────────\n\n` +
       `সব অ্যাক্টিভ ইউজারকে পাঠানোর জন্য আপনার মেসেজটি লিখে পাঠান।\n` +
       `<i>বাতিল করতে চাইলে <code>/cancel</code> লিখুন।</i>`,
     { parse_mode: "HTML" },
@@ -249,11 +242,10 @@ async function executeBroadcast(adminChatId, rawMessage) {
   );
 
   const formattedBroadcast =
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `📢 <b>${escapeHtml(botName)} — Announcement</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `────────────────────\n\n` +
     `${escapeHtml(cleanMsg)}\n\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━`;
+    `────────────────────`;
 
   let sentCount = 0;
   let failedCount = 0;
@@ -273,13 +265,12 @@ async function executeBroadcast(adminChatId, rawMessage) {
 
   await bot
     .editMessageText(
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `✅ <b>Broadcast Completed</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `✅ <b>Broadcast Completed</b>\n` +
+        `────────────────────\n\n` +
         `👥 <b>Targeted Users:</b> <code>${userIds.length}</code>\n` +
         `🟢 <b>Delivered:</b> <code>${sentCount}</code>\n` +
         `🔴 <b>Failed / Blocked Bot:</b> <code>${failedCount}</code>\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━`,
+        `────────────────────`,
       {
         chat_id: adminChatId,
         message_id: progressMsg.message_id,
@@ -293,17 +284,16 @@ async function renderAdminDashboard(chatId, messageId = null) {
   const stats = await getStats();
 
   const text =
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🛡️ <b>ADMIN CONTROL DASHBOARD</b>\n` +
     `<i>${escapeHtml(botName)}</i>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `────────────────────\n\n` +
     `👥 <b>Total Users:</b> <code>${stats.totalUsers}</code>\n` +
     `🟢 <b>Active Users:</b> <code>${stats.activeUsers}</code>\n` +
     `🔴 <b>Blocked Users:</b> <code>${stats.blockedUsers}</code>\n` +
     `📧 <b>Generated Mails:</b> <code>${stats.totalEmails}</code>\n` +
     `🔐 <b>Total OTPs / Logs:</b> <code>${stats.totalOtps}</code>\n\n` +
     `<i>নিচের বাটন থেকে ইউজার ম্যানেজ, হিস্ট্রি ও ব্রডকাস্ট করুন:</i>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━`;
+    `────────────────────`;
 
   const inlineKeyboard = {
     inline_keyboard: [
@@ -368,13 +358,12 @@ async function renderUsersList(chatId, page = 1, messageId = null) {
   });
 
   const text =
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `👥 <b>USERS LIST (Page ${page}/${totalPages})</b>\n` +
     `<i>Total Registered: ${total}</i>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `────────────────────\n\n` +
     `${lines.join("\n\n")}\n\n` +
     `<i>নিচে যেকোনো ইউজারের বাটনে চাপুন:</i>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━`;
+    `────────────────────`;
 
   const buttons = users.map((u) => [
     {
@@ -435,9 +424,8 @@ async function renderSingleUserControl(
     : `<i>Set করা নেই</i>`;
 
   const text =
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `👤 <b>USER CONTROL &amp; PROFILE</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `────────────────────\n\n` +
     `• <b>Name:</b> ${escapeHtml(targetUser.full_name || "User")}\n` +
     `• <b>Username:</b> ${targetUser.username ? `@${escapeHtml(targetUser.username)}` : "<i>N/A</i>"}\n` +
     `• <b>Telegram ID:</b> <code>${targetUser.telegram_id}</code>\n` +
@@ -446,7 +434,7 @@ async function renderSingleUserControl(
     `• <b>Set Gmail:</b> ${mailText}\n` +
     `• <b>Generated Mails:</b> <code>${counts.mailCount}</code>\n` +
     `• <b>Received OTPs:</b> <code>${counts.otpCount}</code>\n\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━`;
+    `────────────────────`;
 
   const blockBtn = targetUser.is_blocked
     ? {
@@ -532,13 +520,12 @@ async function renderUserHistory(
     : [`<i>কোনো OTP লগ পাওয়া যায়নি।</i>`];
 
   const text =
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `📜 <b>USER HISTORY</b>\n` +
     `<i>${escapeHtml(targetUser.full_name || "User")} (<code>${targetUser.telegram_id}</code>)</i>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `────────────────────\n\n` +
     `📧 <b>Recent Generated Mails:</b>\n${mailLines.join("\n")}\n\n` +
     `🔐 <b>Recent OTP / Forward Logs:</b>\n${otpLines.join("\n\n")}\n\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━`;
+    `────────────────────`;
 
   const keyboard = {
     inline_keyboard: [
@@ -592,9 +579,8 @@ async function handleGenerateSingle(chatId, user) {
     awaitingEmailInput.add(Number(user.telegram_id));
     await bot.sendMessage(
       chatId,
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚠️ <b>Gmail সেট করা নেই</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `⚠️ <b>Gmail সেট করা নেই</b>\n` +
+        `────────────────────\n\n` +
         `আগে আপনার পার্সোনাল Gmail অ্যাড্রেসটি লিখে পাঠান:\n` +
         `<i>উদাহরণ:</i> <code>rahim.bd@gmail.com</code>`,
       { parse_mode: "HTML" },
@@ -617,7 +603,6 @@ async function handleGenerateSingle(chatId, user) {
 
   const msgText = buildGeneratedMailMessage({
     generatedEmail: record.generated_email,
-    baseEmail: user.base_email,
     otpCode: record.last_otp || null,
   });
 
@@ -649,11 +634,10 @@ async function handleMyMails(chatId, user) {
 
   await bot.sendMessage(
     chatId,
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `📬 <b>Your Recent Mails</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `📬 <b>Your Recent Mails</b>\n` +
+      `────────────────────\n\n` +
       `${lines.join("\n\n")}\n\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `────────────────────`,
     { parse_mode: "HTML" },
   );
 }
@@ -671,11 +655,10 @@ async function runBulkGenerate(chatId, user, count = 5) {
 
   await bot.sendMessage(
     chatId,
-    `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `⚡ <b>Bulk Generated (${created.length})</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `⚡ <b>Bulk Generated (${created.length})</b>\n` +
+      `────────────────────\n\n` +
       `${created.map((m, i) => `<b>${i + 1}.</b> <code>${escapeHtml(m)}</code>`).join("\n")}\n\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━`,
+      `────────────────────`,
     { parse_mode: "HTML" },
   );
 }
@@ -705,12 +688,10 @@ async function handleInlineRefreshOtp(query, recordId) {
     return;
   }
 
-  // নতুন মেসেজ না বানিয়ে একই মেসেজের ভেতরেই হালকা রিফ্রেশিং স্ট্যাটাস দেখানো
   const refreshingText = buildGeneratedMailMessage({
     generatedEmail: record.generated_email,
-    baseEmail: record.base_email,
     otpCode: record.last_otp || null,
-    statusLine: `⏳ Refreshing & forcing inbox check (${formatDhakaTime()})...`,
+    statusLine: `Refreshing inbox (${formatDhakaTime()})...`,
   });
 
   await bot
@@ -733,11 +714,10 @@ async function handleInlineRefreshOtp(query, recordId) {
 
   const updatedText = buildGeneratedMailMessage({
     generatedEmail: record.generated_email,
-    baseEmail: record.base_email,
     otpCode: foundOtp,
     statusLine: foundOtp
-      ? `✅ OTP synced at ${formatDhakaTime()}`
-      : `🔄 Checked at ${formatDhakaTime()} — নতুন OTP আসেনি`,
+      ? `Synced at ${formatDhakaTime()}`
+      : `Checked at ${formatDhakaTime()} · No new OTP`,
   });
 
   await bot
@@ -750,7 +730,7 @@ async function handleInlineRefreshOtp(query, recordId) {
     .catch(() => {});
 
   await bot.answerCallbackQuery(query.id, {
-    text: foundOtp ? `✅ OTP: ${foundOtp}` : "🔄 রিফ্রেশ সম্পন্ন হয়েছে",
+    text: foundOtp ? `🔐 OTP: ${foundOtp}` : "🔄 রিফ্রেশ সম্পন্ন",
     show_alert: false,
   });
 }
@@ -785,9 +765,8 @@ async function handleInlineNewGenerateMail(query, recordId, user) {
   const targetId = newRecord.id || recordId;
   const newText = buildGeneratedMailMessage({
     generatedEmail: newRecord.generated_email,
-    baseEmail,
     otpCode: null,
-    statusLine: `✨ New mail generated at ${formatDhakaTime()}`,
+    statusLine: `Generated at ${formatDhakaTime()}`,
   });
 
   await bot
@@ -800,7 +779,7 @@ async function handleInlineNewGenerateMail(query, recordId, user) {
     .catch(() => {});
 
   await bot.answerCallbackQuery(query.id, {
-    text: "✨ New Mail Generated!",
+    text: "✨ New Mail Ready",
     show_alert: false,
   });
 }
@@ -989,13 +968,12 @@ bot.on("message", async (msg) => {
 
       await bot.sendMessage(
         chatId,
-        `━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `💎 <b>${escapeHtml(botName)}</b>\n` +
+        `✦ <b>${escapeHtml(botName)}</b>\n` +
           `<i>Smart Case-Variation &amp; Instant OTP</i>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `────────────────────\n\n` +
           `স্বাগতম, <b>${safeName}</b>!\n` +
           `${statusBadge}${adminNote}\n\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━`,
+          `────────────────────`,
         {
           parse_mode: "HTML",
           ...mainKeyboard(isAdmin),
