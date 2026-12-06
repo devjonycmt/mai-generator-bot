@@ -252,6 +252,14 @@ function detectServiceBadge(fromHeader = "", subject = "") {
   return "🔐 Verification";
 }
 
+function formatSpacedCode(code = "") {
+  const clean = String(code || "").trim();
+  if (clean.length >= 4 && clean.length <= 8) {
+    return clean.split("").join(" ");
+  }
+  return clean;
+}
+
 async function pollInboxForOtps(bot) {
   if (
     !process.env.GOOGLE_REFRESH_TOKEN ||
@@ -391,19 +399,21 @@ async function pollInboxForOtps(bot) {
 
     if (telegramId) {
       const serviceTag = escapeHtml(detectServiceBadge(fromHeader, subject));
+      const safeOtp = escapeHtml(otpCode);
+      const spacedOtp = escapeHtml(formatSpacedCode(otpCode));
+
       const otpMessage =
         `✅ <b>OTP Received Successfully</b>\n` +
         `<i>${botTitle}</i>\n` +
         `────────────────────\n\n` +
-        `┏━━━━━━━━━━━━━━━━━━┓\n` +
-        `  🔑 <b>OTP CODE</b>\n` +
-        `  <code><b>${escapeHtml(otpCode)}</b></code>\n` +
-        `┗━━━━━━━━━━━━━━━━━━┛\n\n` +
+        `🔑 <b>YOUR OTP CODE</b>\n` +
+        `<code><b>${safeOtp}</b></code>\n` +
+        `<pre><b>${spacedOtp}</b></pre>\n\n` +
         `📧 <b>Mail:</b> <code>${escapeHtml(matchedAddress)}</code>\n` +
         `🏷️ <b>Source:</b> <b>${serviceTag}</b>\n` +
         `📨 <b>From:</b> <i>${escapeHtml(fromHeader)}</i>\n\n` +
         `────────────────────\n` +
-        `<i>কোডটির ওপর ট্যাপ করে সহজেই কপি করতে পারবেন।</i>`;
+        `<i>কপি করতে উপরের কোডে ট্যাপ করুন।</i>`;
 
       await bot
         .sendMessage(telegramId, otpMessage, { parse_mode: "HTML" })
