@@ -172,6 +172,25 @@ function mainKeyboard(isAdmin) {
   };
 }
 
+function sendDeveloperInfo(chatId) {
+  const devText =
+    `👨‍💻 <b>DEVELOPER PROFILE</b>\n` +
+    `<i>${escapeHtml(botName)}</i>\n` +
+    `────────────────────\n\n` +
+    `• <b>Developer:</b> <b>Jony Islam</b>\n` +
+    `• <b>Team / Agency:</b> <b>Team Nexa</b>\n` +
+    `• <b>Facebook:</b> <a href="https://www.facebook.com/jonycmt">www.facebook.com/jonycmt</a>\n` +
+    `• <b>Telegram:</b> <a href="https://t.me/team_passivpay_nexa">@team_passivpay_nexa</a>\n` +
+    `• <b>WhatsApp:</b> <code>admin_jony_nexa</code>\n\n` +
+    `<i>সিস্টেম ডেভেলপমেন্ট, অটোমেশন ও বট সাপোর্টের জন্য যোগাযোগ করতে পারেন।</i>\n` +
+    `────────────────────`;
+
+  return bot.sendMessage(chatId, devText, {
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+  });
+}
+
 function sendForwardingGuide(chatId) {
   const guideText =
     `✦ <b>${escapeHtml(botName)}</b>\n` +
@@ -1047,6 +1066,11 @@ bot.on("message", async (msg) => {
           ...mainKeyboard(isAdmin),
         },
       );
+      return;
+    }
+
+    if (text === "/developer" || text === "/dev") {
+      await sendDeveloperInfo(chatId);
       return;
     }
 
