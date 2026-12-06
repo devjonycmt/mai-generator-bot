@@ -2,6 +2,7 @@ require("dotenv").config();
 const TelegramBot = require("node-telegram-bot-api");
 const { generateCaseVariation, normalizeEmail } = require("./emailGenerator");
 const {
+  supabase,
   ensureUser,
   setUserBaseEmail,
   getUserByTelegramId,
@@ -45,6 +46,98 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function formatDhakaTime(date = new Date()) {
+  return date.toLocaleTimeString("en-US", {
+    timeZone: "Asia/Dhaka",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  });
+}
+
+function buildGeneratedMailKeyboard(recordId) {
+  return {
+    inline_keyboard: [
+      [
+        { text: "🔄 Refresh OTP", callback_data: `mail_ref_${recordId}` },
+        { text: "✨ New Generate Mail", callback_data: `mail_new_${recordId}` },
+      ],
+    ],
+  };
+}
+
+function buildGeneratedMailMessage({
+  generatedEmail,
+  baseEmail,
+  otpCode = null,
+  statusLine = null,
+}) {
+  const otpSection = otpCode
+    ? `\n🔢 <b>OTP Code:</b> <code>${escapeHtml(otpCode)}</code>\n`
+    : `\n⏳ <b>OTP Status:</b> <i>Waiting for OTP...</i>\n`;
+
+  const statusSection = statusLine
+    ? `\n<i>${escapeHtml(statusLine)}</i>\n`
+    : "";
+
+  return (
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `✅ <b>Mail Generated Successfully</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `📧 <b>Generated Mail:</b>\n` +
+    `<code>${escapeHtml(generatedEmail)}</code>\n\n` +
+    `📥 <b>Base Mail:</b> <code>${escapeHtml(baseEmail)}</code>\n` +
+    `🔄 <b>Forward To:</b> <code>${escapeHtml(forwardTargetMail)}</code>\n` +
+    `${otpSection}` +
+    `${statusSection}\n` +
+    `<i>এই মেইলে OTP এলে সাথে সাথে এখানে চলে আসবে।</i>`
+  );
+}
+
+async function getEmailRecordById(recordId) {
+  const { data, error } = await supabase
+    .from("generated_emails")
+    .select("*")
+    .eq("id", recordId)
+    .single();
+  if (error) return null;
+  return data;
+}
+
+async function findLatestOtpForGeneratedMail(record) {
+  if (!record) return null;
+  if (record.last_otp && record.last_otp !== "FWD_LINK") {
+    return record.last_otp;
+  }
+
+  const normGen = normalizeEmail(record.generated_email || "");
+  const normBase = normalizeEmail(record.base_email || "");
+
+  const { data: logs } = await supabase
+    .from("otp_logs")
+    .select("otp_code, to_address, created_at")
+    .order("created_at", { ascending: false })
+    .limit(20);
+
+  if (!Array.isArray(logs)) return null;
+
+  for (const row of logs) {
+    if (!row.otp_code || row.otp_code === "FWD_LINK") continue;
+    const toNorm = normalizeEmail(row.to_address || "");
+    if (
+      (normGen && toNorm === normGen) ||
+      (normBase &&
+        toNorm === normBase &&
+        Number(record.assigned_to) === Number(row.delivered_to))
+    ) {
+      return row.otp_code;
+    }
+  }
+
+  return null;
+}
+
 bot.on("polling_error", (err) => {
   const code = err?.code || err?.message || "";
   if (
@@ -69,8 +162,7 @@ process.on("unhandledRejection", (reason) => {
 function mainKeyboard(isAdmin) {
   const rows = [
     [{ text: "✨ Generate Mail" }, { text: "📬 My Mails" }],
-    [{ text: "🔄 Refresh OTP" }, { text: "✉️ Set My Gmail" }],
-    [{ text: "📖 Forwarding Guide" }],
+    [{ text: "✉️ Set My Gmail" }, { text: "📖 Forwarding Guide" }],
   ];
 
   if (isAdmin) {
@@ -475,6 +567,26 @@ async function renderUserHistory(
   });
 }
 
+async function createUniqueGeneratedEmail(baseEmail, telegramId) {
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const generated = generateCaseVariation(baseEmail);
+    const normalized = normalizeEmail(generated);
+
+    try {
+      const record = await createGeneratedEmailRecord(
+        baseEmail,
+        generated,
+        normalized,
+        telegramId,
+      );
+      return record || { generated_email: generated, base_email: baseEmail };
+    } catch (err) {
+      if (err.code !== "23505") throw err;
+    }
+  }
+  return null;
+}
+
 async function handleGenerateSingle(chatId, user) {
   if (!user.base_email) {
     awaitingEmailInput.add(Number(user.telegram_id));
@@ -490,40 +602,31 @@ async function handleGenerateSingle(chatId, user) {
     return;
   }
 
-  for (let attempt = 0; attempt < 15; attempt++) {
-    const generated = generateCaseVariation(user.base_email);
-    const normalized = normalizeEmail(generated);
-
-    try {
-      await createGeneratedEmailRecord(
-        user.base_email,
-        generated,
-        normalized,
-        user.telegram_id,
-      );
-      await bot.sendMessage(
-        chatId,
-        `━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `✅ <b>Mail Generated Successfully</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-          `📧 <b>Generated Mail:</b>\n` +
-          `<code>${escapeHtml(generated)}</code>\n\n` +
-          `📥 <b>Base Mail:</b> <code>${escapeHtml(user.base_email)}</code>\n` +
-          `🔄 <b>Forward To:</b> <code>${escapeHtml(forwardTargetMail)}</code>\n\n` +
-          `<i>এই মেইলে OTP এলে সাথে সাথে এখানে চলে আসবে।</i>`,
-        { parse_mode: "HTML" },
-      );
-      return;
-    } catch (err) {
-      if (err.code !== "23505") throw err;
-    }
+  const record = await createUniqueGeneratedEmail(
+    user.base_email,
+    user.telegram_id,
+  );
+  if (!record) {
+    await bot.sendMessage(
+      chatId,
+      `⚠️ <b>নতুন ইউনিক ভ্যারিয়েশন তৈরি করা যায়নি।</b>\n<i>অনুগ্রহ করে আবার চেষ্টা করুন।</i>`,
+      { parse_mode: "HTML" },
+    );
+    return;
   }
 
-  await bot.sendMessage(
-    chatId,
-    `⚠️ <b>নতুন ইউনিক ভ্যারিয়েশন তৈরি করা যায়নি।</b>\n<i>অনুগ্রহ করে আবার চেষ্টা করুন।</i>`,
-    { parse_mode: "HTML" },
-  );
+  const msgText = buildGeneratedMailMessage({
+    generatedEmail: record.generated_email,
+    baseEmail: user.base_email,
+    otpCode: record.last_otp || null,
+  });
+
+  await bot.sendMessage(chatId, msgText, {
+    parse_mode: "HTML",
+    ...(record.id
+      ? { reply_markup: buildGeneratedMailKeyboard(record.id) }
+      : {}),
+  });
 }
 
 async function handleMyMails(chatId, user) {
@@ -560,21 +663,9 @@ async function runBulkGenerate(chatId, user, count = 5) {
   const created = [];
 
   for (let i = 0; i < count; i++) {
-    for (let attempt = 0; attempt < 15; attempt++) {
-      const generated = generateCaseVariation(sourceMail);
-      const normalized = normalizeEmail(generated);
-      try {
-        await createGeneratedEmailRecord(
-          sourceMail,
-          generated,
-          normalized,
-          user.telegram_id,
-        );
-        created.push(generated);
-        break;
-      } catch (err) {
-        if (err.code !== "23505") throw err;
-      }
+    const rec = await createUniqueGeneratedEmail(sourceMail, user.telegram_id);
+    if (rec && rec.generated_email) {
+      created.push(rec.generated_email);
     }
   }
 
@@ -589,42 +680,129 @@ async function runBulkGenerate(chatId, user, count = 5) {
   );
 }
 
-async function handleRefreshOtp(chatId, uid) {
+async function handleInlineRefreshOtp(query, recordId) {
+  const chatId = query.message.chat.id;
+  const messageId = query.message.message_id;
+  const uid = Number(query.from.id);
+
   const now = Date.now();
-  const lastTime = refreshCooldown.get(uid) || 0;
-  if (now - lastTime < 3000) {
-    await bot.sendMessage(
-      chatId,
-      `⏳ <b>একটু অপেক্ষা করুন...</b> <i>মাত্রই ইনবক্স চেক করা হয়েছে।</i>`,
-      { parse_mode: "HTML" },
-    );
+  const lastTime = refreshCooldown.get(`${uid}_${recordId}`) || 0;
+  if (now - lastTime < 2500) {
+    await bot.answerCallbackQuery(query.id, {
+      text: "⏳ একটু অপেক্ষা করুন...",
+      show_alert: false,
+    });
     return;
   }
-  refreshCooldown.set(uid, now);
+  refreshCooldown.set(`${uid}_${recordId}`, now);
 
-  const statusMsg = await bot.sendMessage(
-    chatId,
-    `🔄 <b>Gmail ইনবক্স চেক করা হচ্ছে...</b>`,
-    { parse_mode: "HTML" },
-  );
+  let record = await getEmailRecordById(recordId);
+  if (!record) {
+    await bot.answerCallbackQuery(query.id, {
+      text: "❌ মেইল রেকর্ড পাওয়া যায়নি।",
+      show_alert: false,
+    });
+    return;
+  }
+
+  // নতুন মেসেজ না বানিয়ে একই মেসেজের ভেতরেই হালকা রিফ্রেশিং স্ট্যাটাস দেখানো
+  const refreshingText = buildGeneratedMailMessage({
+    generatedEmail: record.generated_email,
+    baseEmail: record.base_email,
+    otpCode: record.last_otp || null,
+    statusLine: `⏳ Refreshing & forcing inbox check (${formatDhakaTime()})...`,
+  });
+
+  await bot
+    .editMessageText(refreshingText, {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: "HTML",
+      reply_markup: buildGeneratedMailKeyboard(record.id),
+    })
+    .catch(() => {});
 
   try {
     await pollInboxForOtps(bot);
-    await bot.deleteMessage(chatId, statusMsg.message_id).catch(() => {});
-    await bot.sendMessage(
-      chatId,
-      `✅ <b>ইনবক্স রিফ্রেশ সম্পন্ন হয়েছে।</b> <i>নতুন OTP বা Forwarding লিংক থাকলে সাথে সাথে পাঠানো হয়েছে।</i>`,
-      { parse_mode: "HTML" },
-    );
   } catch (err) {
-    console.error("Manual refresh error:", err.message || err);
-    await bot.deleteMessage(chatId, statusMsg.message_id).catch(() => {});
-    await bot.sendMessage(
-      chatId,
-      `⚠️ <b>ইনবক্স চেক করতে সমস্যা হয়েছে।</b> <i>আবার চেষ্টা করুন।</i>`,
-      { parse_mode: "HTML" },
-    );
+    console.error("Inline force refresh error:", err.message || err);
   }
+
+  record = (await getEmailRecordById(recordId)) || record;
+  const foundOtp = await findLatestOtpForGeneratedMail(record);
+
+  const updatedText = buildGeneratedMailMessage({
+    generatedEmail: record.generated_email,
+    baseEmail: record.base_email,
+    otpCode: foundOtp,
+    statusLine: foundOtp
+      ? `✅ OTP synced at ${formatDhakaTime()}`
+      : `🔄 Checked at ${formatDhakaTime()} — নতুন OTP আসেনি`,
+  });
+
+  await bot
+    .editMessageText(updatedText, {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: "HTML",
+      reply_markup: buildGeneratedMailKeyboard(record.id),
+    })
+    .catch(() => {});
+
+  await bot.answerCallbackQuery(query.id, {
+    text: foundOtp ? `✅ OTP: ${foundOtp}` : "🔄 রিফ্রেশ সম্পন্ন হয়েছে",
+    show_alert: false,
+  });
+}
+
+async function handleInlineNewGenerateMail(query, recordId, user) {
+  const chatId = query.message.chat.id;
+  const messageId = query.message.message_id;
+
+  const existing = await getEmailRecordById(recordId);
+  const baseEmail = (existing && existing.base_email) || user.base_email;
+
+  if (!baseEmail) {
+    await bot.answerCallbackQuery(query.id, {
+      text: "⚠️ আগে Gmail সেট করুন।",
+      show_alert: true,
+    });
+    return;
+  }
+
+  const newRecord = await createUniqueGeneratedEmail(
+    baseEmail,
+    user.telegram_id,
+  );
+  if (!newRecord) {
+    await bot.answerCallbackQuery(query.id, {
+      text: "⚠️ নতুন ভ্যারিয়েশন তৈরি করা যায়নি।",
+      show_alert: true,
+    });
+    return;
+  }
+
+  const targetId = newRecord.id || recordId;
+  const newText = buildGeneratedMailMessage({
+    generatedEmail: newRecord.generated_email,
+    baseEmail,
+    otpCode: null,
+    statusLine: `✨ New mail generated at ${formatDhakaTime()}`,
+  });
+
+  await bot
+    .editMessageText(newText, {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: "HTML",
+      reply_markup: buildGeneratedMailKeyboard(targetId),
+    })
+    .catch(() => {});
+
+  await bot.answerCallbackQuery(query.id, {
+    text: "✨ New Mail Generated!",
+    show_alert: false,
+  });
 }
 
 bot.on("callback_query", async (query) => {
@@ -632,9 +810,29 @@ bot.on("callback_query", async (query) => {
 
   try {
     const actor = await ensureUser(query.from);
+    if (actor.is_blocked) {
+      await bot.answerCallbackQuery(query.id, {
+        text: "🚫 আপনার অ্যাকাউন্টটি ব্লক করা হয়েছে।",
+        show_alert: true,
+      });
+      return;
+    }
+
     const chatId = query.message.chat.id;
     const messageId = query.message.message_id;
     const data = query.data;
+
+    if (data.startsWith("mail_ref_")) {
+      const recordId = data.replace("mail_ref_", "");
+      await handleInlineRefreshOtp(query, recordId);
+      return;
+    }
+
+    if (data.startsWith("mail_new_")) {
+      const recordId = data.replace("mail_new_", "");
+      await handleInlineNewGenerateMail(query, recordId, actor);
+      return;
+    }
 
     if (actor.role !== "admin") {
       await bot.answerCallbackQuery(query.id, {
@@ -803,11 +1001,6 @@ bot.on("message", async (msg) => {
           ...mainKeyboard(isAdmin),
         },
       );
-      return;
-    }
-
-    if (text === "🔄 Refresh OTP" || text === "/refresh") {
-      await handleRefreshOtp(chatId, Number(user.telegram_id));
       return;
     }
 
