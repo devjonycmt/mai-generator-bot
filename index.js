@@ -807,8 +807,8 @@ bot.on("callback_query", async (query) => {
     if (data.startsWith("otp_copy_")) {
       const codeOnly = data.replace("otp_copy_", "");
       await bot.answerCallbackQuery(query.id, {
-        text: `📋 OTP: ${codeOnly}`,
-        show_alert: true,
+        text: `Copied: ${codeOnly}`,
+        show_alert: false,
       });
       return;
     }
