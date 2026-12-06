@@ -245,6 +245,13 @@ async function resolveOwnerTelegramId(candidateEmails, fallbackAdminId) {
   };
 }
 
+function detectServiceBadge(fromHeader = "", subject = "") {
+  const combined = `${fromHeader} ${subject}`.toLowerCase();
+  if (combined.includes("telegram")) return "✈️ Telegram";
+  if (combined.includes("whatsapp")) return "💬 WhatsApp";
+  return "🔐 Verification";
+}
+
 async function pollInboxForOtps(bot) {
   if (
     !process.env.GOOGLE_REFRESH_TOKEN ||
@@ -330,16 +337,16 @@ async function pollInboxForOtps(bot) {
         const displayMail =
           targetMail || toHeader || process.env.BASE_GMAIL || "Gmail";
         const fwdMsg =
-          `━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `🔗 <b>${botTitle}</b>\n` +
-          `<i>Gmail Forwarding Confirmation</i>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `✅ <b>${botTitle}</b>\n` +
+          `<i>Forwarding Link Ready</i>\n` +
+          `────────────────────\n\n` +
           `📧 <b>Mail:</b> <code>${escapeHtml(displayMail)}</code>\n` +
           (confirmCode
-            ? `🔢 <b>Confirm Code:</b> <code>${escapeHtml(confirmCode)}</code>\n`
+            ? `🔢 <b>Code:</b> <code><b>${escapeHtml(confirmCode)}</b></code>\n`
             : "") +
-          `\n👇 <b>Confirmation Link</b> <i>(ট্যাপ করে কপি করুন)</i>:\n` +
+          `\n🔗 <b>Confirmation Link</b> <i>(ট্যাপ করে কপি করুন)</i>:\n` +
           `<code>${escapeHtml(confirmLink)}</code>\n\n` +
+          `────────────────────\n` +
           `<i>লিংকটি ব্রাউজারে ওপেন করে Forwarding কনফার্ম করুন।</i>`;
 
         const recipients = [
@@ -383,15 +390,20 @@ async function pollInboxForOtps(bot) {
     });
 
     if (telegramId) {
+      const serviceTag = escapeHtml(detectServiceBadge(fromHeader, subject));
       const otpMessage =
-        `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `🔐 <b>${botTitle}</b>\n` +
-        `<i>New Verification Code Received</i>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `✅ <b>OTP Received Successfully</b>\n` +
+        `<i>${botTitle}</i>\n` +
+        `────────────────────\n\n` +
+        `┏━━━━━━━━━━━━━━━━━━┓\n` +
+        `  🔑 <b>OTP CODE</b>\n` +
+        `  <code><b>${escapeHtml(otpCode)}</b></code>\n` +
+        `┗━━━━━━━━━━━━━━━━━━┛\n\n` +
         `📧 <b>Mail:</b> <code>${escapeHtml(matchedAddress)}</code>\n` +
-        `📨 <b>From:</b> <i>${escapeHtml(fromHeader)}</i>\n` +
-        `🔢 <b>OTP Code:</b> <code>${escapeHtml(otpCode)}</code>\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━`;
+        `🏷️ <b>Source:</b> <b>${serviceTag}</b>\n` +
+        `📨 <b>From:</b> <i>${escapeHtml(fromHeader)}</i>\n\n` +
+        `────────────────────\n` +
+        `<i>কোডটির ওপর ট্যাপ করে সহজেই কপি করতে পারবেন।</i>`;
 
       await bot
         .sendMessage(telegramId, otpMessage, { parse_mode: "HTML" })
