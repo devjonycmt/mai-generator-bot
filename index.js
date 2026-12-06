@@ -739,7 +739,8 @@ async function handleInlineNewGenerateMail(query, recordId, user) {
   const chatId = query.message.chat.id;
   const messageId = query.message.message_id;
 
-  const existing = await getEmailRecordById(recordId);
+  const existing =
+    recordId && recordId !== "0" ? await getEmailRecordById(recordId) : null;
   const baseEmail = (existing && existing.base_email) || user.base_email;
 
   if (!baseEmail) {
@@ -774,7 +775,9 @@ async function handleInlineNewGenerateMail(query, recordId, user) {
       chat_id: chatId,
       message_id: messageId,
       parse_mode: "HTML",
-      reply_markup: buildGeneratedMailKeyboard(targetId),
+      ...(targetId && targetId !== "0"
+        ? { reply_markup: buildGeneratedMailKeyboard(targetId) }
+        : {}),
     })
     .catch(() => {});
 
@@ -803,12 +806,16 @@ bot.on("callback_query", async (query) => {
 
     if (data.startsWith("otp_copy_")) {
       const codeOnly = data.replace("otp_copy_", "");
-      await bot.answerCallbackQuery(query.id);
-      await bot.sendMessage(
-        chatId,
-        `📋 <b>Copy OTP:</b> <code>${escapeHtml(codeOnly)}</code>`,
-        { parse_mode: "HTML" },
-      );
+      await bot.answerCallbackQuery(query.id, {
+        text: `📋 OTP: ${codeOnly}`,
+        show_alert: true,
+      });
+      return;
+    }
+
+    if (data.startsWith("otp_new_")) {
+      const recordId = data.replace("otp_new_", "");
+      await handleInlineNewGenerateMail(query, recordId, actor);
       return;
     }
 
