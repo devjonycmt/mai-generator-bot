@@ -208,15 +208,75 @@ async function promptBroadcastMessage(chatId, adminId) {
     chatId,
     `📢 <b>BROADCAST MESSAGE</b>\n` +
       `────────────────────\n\n` +
-      `সব অ্যাক্টিভ ইউজারকে পাঠানোর জন্য আপনার মেসেজটি লিখে পাঠান।\n` +
+      `সব অ্যাক্টিভ ইউজারকে পাঠানোর জন্য নিচের যেকোনো একটি পাঠান:\n` +
+      `• <b>Text Message</b>\n` +
+      `• <b>Image</b> (ক্যাপশনসহ বা ছাড়া)\n` +
+      `• <b>Group / Channel / User থেকে Forward করা মেসেজ</b>\n\n` +
       `<i>বাতিল করতে চাইলে <code>/cancel</code> লিখুন।</i>`,
     { parse_mode: "HTML" },
   );
 }
 
-async function executeBroadcast(adminChatId, rawMessage) {
-  const cleanMsg = String(rawMessage || "").trim();
+function isForwardedTelegramMessage(msg) {
+  return Boolean(
+    msg &&
+    (msg.forward_from ||
+      msg.forward_from_chat ||
+      msg.forward_sender_name ||
+      msg.forward_origin),
+  );
+}
+
+async function deliverBroadcastPayload(
+  targetUid,
+  sourceChatId,
+  msg,
+  fallbackText = "",
+) {
+  if (isForwardedTelegramMessage(msg)) {
+    await bot.forwardMessage(targetUid, sourceChatId, msg.message_id);
+    return;
+  }
+
+  if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+    const bestPhoto = msg.photo[msg.photo.length - 1];
+    const captionRaw = (msg.caption || fallbackText || "").trim();
+    const formattedCaption = captionRaw
+      ? `📢 <b>${escapeHtml(botName)} — Announcement</b>\n────────────────────\n\n${escapeHtml(captionRaw)}`
+      : `📢 <b>${escapeHtml(botName)} — Announcement</b>`;
+
+    await bot.sendPhoto(targetUid, bestPhoto.file_id, {
+      caption: formattedCaption,
+      parse_mode: "HTML",
+    });
+    return;
+  }
+
+  const cleanMsg = String(msg.text || msg.caption || fallbackText || "").trim();
   if (!cleanMsg) {
+    throw new Error("Empty broadcast payload");
+  }
+
+  const formattedBroadcast =
+    `📢 <b>${escapeHtml(botName)} — Announcement</b>\n` +
+    `────────────────────\n\n` +
+    `${escapeHtml(cleanMsg)}\n\n` +
+    `────────────────────`;
+
+  await bot.sendMessage(targetUid, formattedBroadcast, {
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+  });
+}
+
+async function executeBroadcast(adminChatId, msg, fallbackText = "") {
+  const hasPhoto = Array.isArray(msg?.photo) && msg.photo.length > 0;
+  const isFwd = isForwardedTelegramMessage(msg);
+  const cleanMsg = String(
+    msg?.text || msg?.caption || fallbackText || "",
+  ).trim();
+
+  if (!hasPhoto && !isFwd && !cleanMsg) {
     await bot.sendMessage(adminChatId, `⚠️ খালি মেসেজ ব্রডকাস্ট করা যাবে না।`, {
       parse_mode: "HTML",
     });
@@ -241,21 +301,12 @@ async function executeBroadcast(adminChatId, rawMessage) {
     { parse_mode: "HTML" },
   );
 
-  const formattedBroadcast =
-    `📢 <b>${escapeHtml(botName)} — Announcement</b>\n` +
-    `────────────────────\n\n` +
-    `${escapeHtml(cleanMsg)}\n\n` +
-    `────────────────────`;
-
   let sentCount = 0;
   let failedCount = 0;
 
   for (const uid of userIds) {
     try {
-      await bot.sendMessage(uid, formattedBroadcast, {
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-      });
+      await deliverBroadcastPayload(uid, adminChatId, msg, fallbackText);
       sentCount++;
     } catch (_err) {
       failedCount++;
@@ -737,7 +788,6 @@ async function handleInlineRefreshOtp(query, recordId) {
 
 async function handleInlineNewGenerateMail(query, recordId, user) {
   const chatId = query.message.chat.id;
-  const messageId = query.message.message_id;
 
   const existing =
     recordId && recordId !== "0" ? await getEmailRecordById(recordId) : null;
@@ -770,16 +820,12 @@ async function handleInlineNewGenerateMail(query, recordId, user) {
     statusLine: `Generated at ${formatDhakaTime()}`,
   });
 
-  await bot
-    .editMessageText(newText, {
-      chat_id: chatId,
-      message_id: messageId,
-      parse_mode: "HTML",
-      ...(targetId && targetId !== "0"
-        ? { reply_markup: buildGeneratedMailKeyboard(targetId) }
-        : {}),
-    })
-    .catch(() => {});
+  await bot.sendMessage(chatId, newText, {
+    parse_mode: "HTML",
+    ...(targetId && targetId !== "0"
+      ? { reply_markup: buildGeneratedMailKeyboard(targetId) }
+      : {}),
+  });
 
   await bot.answerCallbackQuery(query.id, {
     text: "✨ New Mail Ready",
@@ -937,12 +983,14 @@ bot.on("callback_query", async (query) => {
 });
 
 bot.on("message", async (msg) => {
-  if (!msg.from || !msg.text) return;
+  if (!msg.from) return;
 
   try {
     const user = await ensureUser(msg.from);
     const chatId = msg.chat.id;
-    const text = msg.text.trim();
+    const text = (msg.text || "").trim();
+    const caption = (msg.caption || "").trim();
+    const contentText = text || caption;
 
     if (user.is_blocked) {
       await bot.sendMessage(
@@ -955,7 +1003,7 @@ bot.on("message", async (msg) => {
 
     const isAdmin = user.role === "admin";
 
-    if (text === "/cancel") {
+    if (contentText === "/cancel") {
       awaitingEmailInput.delete(Number(user.telegram_id));
       awaitingBroadcastInput.delete(Number(user.telegram_id));
       await bot.sendMessage(chatId, `👌 <b>অ্যাকশন বাতিল করা হয়েছে।</b>`, {
@@ -967,12 +1015,14 @@ bot.on("message", async (msg) => {
     if (
       isAdmin &&
       awaitingBroadcastInput.has(Number(user.telegram_id)) &&
-      !text.startsWith("/")
+      !contentText.startsWith("/")
     ) {
       awaitingBroadcastInput.delete(Number(user.telegram_id));
-      await executeBroadcast(chatId, text);
+      await executeBroadcast(chatId, msg, contentText);
       return;
     }
+
+    if (!msg.text) return;
 
     if (text === "/start") {
       const safeName = escapeHtml(user.full_name || "User");
@@ -1114,7 +1164,7 @@ bot.on("message", async (msg) => {
       if (!inlinePayload) {
         await promptBroadcastMessage(chatId, user.telegram_id);
       } else {
-        await executeBroadcast(chatId, inlinePayload);
+        await executeBroadcast(chatId, msg, inlinePayload);
       }
       return;
     }
