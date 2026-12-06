@@ -31,6 +31,7 @@ const forwardTargetMail = process.env.BASE_GMAIL || "jonypay431@gmail.com";
 
 const awaitingEmailInput = new Set();
 const awaitingBroadcastInput = new Set();
+const refreshCooldown = new Map();
 
 function escapeHtml(str = "") {
   return String(str)
@@ -68,7 +69,8 @@ process.on("unhandledRejection", (reason) => {
 function mainKeyboard(isAdmin) {
   const rows = [
     [{ text: "✨ Generate Mail" }, { text: "📬 My Mails" }],
-    [{ text: "✉️ Set My Gmail" }, { text: "📖 Forwarding Guide" }],
+    [{ text: "🔄 Refresh OTP" }, { text: "✉️ Set My Gmail" }],
+    [{ text: "📖 Forwarding Guide" }],
   ];
 
   if (isAdmin) {
@@ -98,14 +100,14 @@ function sendForwardingGuide(chatId) {
     `• নিচের ঠিকানাটি কপি করে দিন:\n` +
     `  <code>${escapeHtml(forwardTargetMail)}</code>\n` +
     `• <b>Next</b> → <b>Proceed</b> → <b>OK</b> চাপুন\n\n` +
-    `<b>৩. Confirmation Link দিয়ে Verify করুন</b>\n` +
-    `• রিকোয়েস্ট পাঠালেই <b>বটে Confirmation Link</b> চলে আসবে\n` +
+    `<b>৩. Confirmation Link দিয়ে Verify করুন</b>\n` +
+    `• রিকোয়েস্ট পাঠালেই <b>বটে Confirmation Link</b> চলে আসবে\n` +
     `• লিংকটি কপি করে ব্রাউজারে ওপেন করে <b>Confirm</b> করুন\n` +
     `• এরপর <b>Forward a copy of incoming mail to</b> সিলেক্ট করে <b>Save Changes</b> দিন\n\n` +
     `<b>৪. Mail Generate ও OTP রিসিভ</b>\n` +
     `• <b>✨ Generate Mail</b> চাপলে Case Variation তৈরি হবে\n` +
     `• OTP এলে সাথে সাথে বটে পাবেন এবং <b>📬 My Mails</b> থেকে হিস্ট্রি দেখবেন\n\n` +
-    `💡 <i>টিপস: মোবাইলে ব্রাউজারে <b>Desktop site</b> অন করে Gmail খুললে সেটিংস সহজে পাওয়া যায়।</i>\n` +
+    `💡 <i>টিপস: মোবাইলে ব্রাউজারে <b>Desktop site</b> অন করে Gmail খুললে সেটিংস সহজে পাওয়া যায়।</i>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━`;
 
   return bot.sendMessage(chatId, guideText, {
@@ -140,7 +142,7 @@ async function executeBroadcast(adminChatId, rawMessage) {
   if (!userIds.length) {
     await bot.sendMessage(
       adminChatId,
-      `📭 পাঠানোর মতো কোনো অ্যাক্টিভ ইউজার পাওয়া যায়নি।`,
+      `📭 পাঠানোর মতো কোনো অ্যাক্টিভ ইউজার পাওয়া যায়নি।`,
       {
         parse_mode: "HTML",
       },
@@ -241,7 +243,7 @@ async function renderUsersList(chatId, page = 1, messageId = null) {
   const { users, total, totalPages } = await getUsersPaginated(page, 5);
 
   if (!users.length) {
-    const emptyText = `📭 <b>কোনো ইউজার পাওয়া যায়নি।</b>`;
+    const emptyText = `📭 <b>কোনো ইউজার পাওয়া যায়নি।</b>`;
     if (messageId) {
       return bot.editMessageText(emptyText, {
         chat_id: chatId,
@@ -327,7 +329,7 @@ async function renderSingleUserControl(
   if (!targetUser) {
     return bot.sendMessage(
       chatId,
-      `❌ ইউজার <code>${escapeHtml(targetTelegramId)}</code> পাওয়া যায়নি।`,
+      `❌ ইউজার <code>${escapeHtml(targetTelegramId)}</code> পাওয়া যায়নি।`,
       {
         parse_mode: "HTML",
       },
@@ -411,7 +413,7 @@ async function renderUserHistory(
 ) {
   const targetUser = await getUserByTelegramId(targetTelegramId);
   if (!targetUser) {
-    return bot.sendMessage(chatId, `❌ ইউজার পাওয়া যায়নি।`, {
+    return bot.sendMessage(chatId, `❌ ইউজার পাওয়া যায়নি।`, {
       parse_mode: "HTML",
     });
   }
@@ -435,7 +437,7 @@ async function renderUserHistory(
           `<b>${i + 1}.</b> Code: <code>${escapeHtml(o.otp_code)}</code> | To: <code>${escapeHtml(o.to_address || "N/A")}</code>\n` +
           `    <i>From: ${escapeHtml(o.from_address || "N/A")}</i>`,
       )
-    : [`<i>কোনো OTP লগ পাওয়া যায়নি।</i>`];
+    : [`<i>কোনো OTP লগ পাওয়া যায়নি।</i>`];
 
   const text =
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -519,7 +521,7 @@ async function handleGenerateSingle(chatId, user) {
 
   await bot.sendMessage(
     chatId,
-    `⚠️ <b>নতুন ইউনিক ভ্যারিয়েশন তৈরি করা যায়নি।</b>\n<i>অনুগ্রহ করে আবার চেষ্টা করুন।</i>`,
+    `⚠️ <b>নতুন ইউনিক ভ্যারিয়েশন তৈরি করা যায়নি।</b>\n<i>অনুগ্রহ করে আবার চেষ্টা করুন।</i>`,
     { parse_mode: "HTML" },
   );
 }
@@ -529,7 +531,7 @@ async function handleMyMails(chatId, user) {
   if (!list.length) {
     await bot.sendMessage(
       chatId,
-      `📭 <b>কোনো মেইল পাওয়া যায়নি</b>\n<i>এখনো কোনো জেনারেটেড মেইল তৈরি করা হয়নি।</i>`,
+      `📭 <b>কোনো মেইল পাওয়া যায়নি</b>\n<i>এখনো কোনো জেনারেটেড মেইল তৈরি করা হয়নি।</i>`,
       { parse_mode: "HTML" },
     );
     return;
@@ -585,6 +587,44 @@ async function runBulkGenerate(chatId, user, count = 5) {
       `━━━━━━━━━━━━━━━━━━━━━━`,
     { parse_mode: "HTML" },
   );
+}
+
+async function handleRefreshOtp(chatId, uid) {
+  const now = Date.now();
+  const lastTime = refreshCooldown.get(uid) || 0;
+  if (now - lastTime < 3000) {
+    await bot.sendMessage(
+      chatId,
+      `⏳ <b>একটু অপেক্ষা করুন...</b> <i>মাত্রই ইনবক্স চেক করা হয়েছে।</i>`,
+      { parse_mode: "HTML" },
+    );
+    return;
+  }
+  refreshCooldown.set(uid, now);
+
+  const statusMsg = await bot.sendMessage(
+    chatId,
+    `🔄 <b>Gmail ইনবক্স চেক করা হচ্ছে...</b>`,
+    { parse_mode: "HTML" },
+  );
+
+  try {
+    await pollInboxForOtps(bot);
+    await bot.deleteMessage(chatId, statusMsg.message_id).catch(() => {});
+    await bot.sendMessage(
+      chatId,
+      `✅ <b>ইনবক্স রিফ্রেশ সম্পন্ন হয়েছে।</b> <i>নতুন OTP বা Forwarding লিংক থাকলে সাথে সাথে পাঠানো হয়েছে।</i>`,
+      { parse_mode: "HTML" },
+    );
+  } catch (err) {
+    console.error("Manual refresh error:", err.message || err);
+    await bot.deleteMessage(chatId, statusMsg.message_id).catch(() => {});
+    await bot.sendMessage(
+      chatId,
+      `⚠️ <b>ইনবক্স চেক করতে সমস্যা হয়েছে।</b> <i>আবার চেষ্টা করুন।</i>`,
+      { parse_mode: "HTML" },
+    );
+  }
 }
 
 bot.on("callback_query", async (query) => {
@@ -712,7 +752,7 @@ bot.on("message", async (msg) => {
     if (user.is_blocked) {
       await bot.sendMessage(
         chatId,
-        `🚫 <b>Access Restricted</b>\n<i>আপনার অ্যাকাউন্টটি সাময়িকভাবে ব্লক করা হয়েছে।</i>`,
+        `🚫 <b>Access Restricted</b>\n<i>আপনার অ্যাকাউন্টটি সাময়িকভাবে ব্লক করা হয়েছে।</i>`,
         { parse_mode: "HTML" },
       );
       return;
@@ -723,7 +763,7 @@ bot.on("message", async (msg) => {
     if (text === "/cancel") {
       awaitingEmailInput.delete(Number(user.telegram_id));
       awaitingBroadcastInput.delete(Number(user.telegram_id));
-      await bot.sendMessage(chatId, `👌 <b>অ্যাকশন বাতিল করা হয়েছে।</b>`, {
+      await bot.sendMessage(chatId, `👌 <b>অ্যাকশন বাতিল করা হয়েছে।</b>`, {
         parse_mode: "HTML",
       });
       return;
@@ -766,12 +806,17 @@ bot.on("message", async (msg) => {
       return;
     }
 
+    if (text === "🔄 Refresh OTP" || text === "/refresh") {
+      await handleRefreshOtp(chatId, Number(user.telegram_id));
+      return;
+    }
+
     if (text === "✉️ Set My Gmail") {
       awaitingEmailInput.add(Number(user.telegram_id));
       await bot.sendMessage(
         chatId,
         `✉️ <b>আপনার পার্সোনাল Gmail লিখুন</b>\n\n` +
-          `<i>যে Gmail থেকে ফরোয়ার্ড ও OTP নিতে চান সেটি পাঠান:</i>\n` +
+          `<i>যে Gmail থেকে ফরোয়ার্ড ও OTP নিতে চান সেটি পাঠান:</i>\n` +
           `<code>example@gmail.com</code>`,
         { parse_mode: "HTML" },
       );
@@ -784,7 +829,7 @@ bot.on("message", async (msg) => {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inputMail)) {
         await bot.sendMessage(
           chatId,
-          `❌ <b>ভুল ইমেইল ফরম্যাট</b>\n<i>সঠিক নিয়ম:</i> <code>/setmail rahim@gmail.com</code>`,
+          `❌ <b>ভুল ইমেইল ফরম্যাট</b>\n<i>সঠিক নিয়ম:</i> <code>/setmail rahim@gmail.com</code>`,
           { parse_mode: "HTML" },
         );
         return;
@@ -796,7 +841,7 @@ bot.on("message", async (msg) => {
         chatId,
         `✅ <b>Gmail Saved!</b>\n\n` +
           `📧 <b>Your Mail:</b> <code>${escapeHtml(updated.base_email)}</code>\n` +
-          `<i>এখন <b>✨ Generate Mail</b> চাপুন এবং <b>📖 Forwarding Guide</b> অনুযায়ী ফরোয়ার্ড সেট করুন।</i>`,
+          `<i>এখন <b>✨ Generate Mail</b> চাপুন এবং <b>📖 Forwarding Guide</b> অনুযায়ী ফরোয়ার্ড সেট করুন।</i>`,
         { parse_mode: "HTML" },
       );
       return;
@@ -814,7 +859,7 @@ bot.on("message", async (msg) => {
           chatId,
           `✅ <b>Gmail Saved!</b>\n\n` +
             `📧 <b>Your Mail:</b> <code>${escapeHtml(updated.base_email)}</code>\n` +
-            `<i>এখন <b>✨ Generate Mail</b> চেপে ভ্যারিয়েশন তৈরি করতে পারেন।</i>`,
+            `<i>এখন <b>✨ Generate Mail</b> চেপে ভ্যারিয়েশন তৈরি করতে পারেন।</i>`,
           { parse_mode: "HTML" },
         );
         return;
@@ -971,14 +1016,14 @@ bot.on("message", async (msg) => {
         await setUserBlocked(targetId, true);
         await bot.sendMessage(
           chatId,
-          `🚫 User <code>${targetId}</code> ব্লক করা হয়েছে।`,
+          `🚫 User <code>${targetId}</code> ব্লক করা হয়েছে।`,
           { parse_mode: "HTML" },
         );
       } else if (cmd === "/unblock") {
         await setUserBlocked(targetId, false);
         await bot.sendMessage(
           chatId,
-          `✅ User <code>${targetId}</code> আনব্লক করা হয়েছে।`,
+          `✅ User <code>${targetId}</code> আনব্লক করা হয়েছে।`,
           { parse_mode: "HTML" },
         );
       }
@@ -989,14 +1034,14 @@ bot.on("message", async (msg) => {
     await bot
       .sendMessage(
         msg.chat.id,
-        `❌ <b>একটি সমস্যা হয়েছে</b>\n<i>অনুগ্রহ করে আবার চেষ্টা করুন।</i>`,
+        `❌ <b>একটি সমস্যা হয়েছে</b>\n<i>অনুগ্রহ করে আবার চেষ্টা করুন।</i>`,
         { parse_mode: "HTML" },
       )
       .catch(() => {});
   }
 });
 
-const pollInterval = Number(process.env.POLL_INTERVAL_MS) || 8000;
+const pollInterval = Number(process.env.POLL_INTERVAL_MS) || 3500;
 let isPolling = false;
 
 setInterval(async () => {

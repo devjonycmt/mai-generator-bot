@@ -107,6 +107,7 @@ function isForwardingConfirmationMail(subject = "", body = "") {
   );
 }
 
+// শুধুমাত্র Telegram এবং WhatsApp থেকে আসা মেইলকে অনুমোদন দেওয়া
 function isAllowedOtpSource(fromHeader = "", subject = "", bodyText = "") {
   const fromLower = String(fromHeader || "").toLowerCase();
   const subjectLower = String(subject || "").toLowerCase();
@@ -163,6 +164,7 @@ function extractAllEmails(text = "") {
   return [...new Set([...rawSet, ...normSet])];
 }
 
+// ইউজারের সেট করা Gmail অনুযায়ী সঠিক ইউজার খুঁজে বের করা
 async function resolveForwardingUser(candidateEmails, fullText = "") {
   const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
   const lowerText = String(fullText || "").toLowerCase();
@@ -298,6 +300,7 @@ async function pollInboxForOtps(bot) {
     const allText = `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${replyToHeader} ${fromHeader} ${subject} ${cleanText} ${rawCombined}`;
     const candidateEmails = extractAllEmails(allText);
 
+    // ১. Gmail Forwarding Confirmation মেইল হলে ইউজার ও Admin উভয় বটে লিংক পাঠানো
     if (isForwardingConfirmationMail(subject, cleanText)) {
       const confirmLink = extractForwardingLink(rawCombined, cleanText);
       const confirmCode = extractForwardingCode(`${subject}\n${cleanText}`);
@@ -358,6 +361,7 @@ async function pollInboxForOtps(bot) {
       continue;
     }
 
+    // ২. শুধুমাত্র Telegram ও WhatsApp থেকে আসা মেইল চেক করা; অন্য কোনো সোর্স হলে স্কিপ করা
     if (!isAllowedOtpSource(fromHeader, subject, cleanText)) {
       continue;
     }
