@@ -801,6 +801,17 @@ bot.on("callback_query", async (query) => {
     const messageId = query.message.message_id;
     const data = query.data;
 
+    if (data.startsWith("otp_copy_")) {
+      const codeOnly = data.replace("otp_copy_", "");
+      await bot.answerCallbackQuery(query.id);
+      await bot.sendMessage(
+        chatId,
+        `📋 <b>Copy OTP:</b> <code>${escapeHtml(codeOnly)}</code>`,
+        { parse_mode: "HTML" },
+      );
+      return;
+    }
+
     if (data.startsWith("mail_ref_")) {
       const recordId = data.replace("mail_ref_", "");
       await handleInlineRefreshOtp(query, recordId);

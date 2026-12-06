@@ -107,7 +107,6 @@ function isForwardingConfirmationMail(subject = "", body = "") {
   );
 }
 
-// শুধুমাত্র Telegram এবং WhatsApp থেকে আসা মেইলকে অনুমোদন দেওয়া
 function isAllowedOtpSource(fromHeader = "", subject = "", bodyText = "") {
   const fromLower = String(fromHeader || "").toLowerCase();
   const subjectLower = String(subject || "").toLowerCase();
@@ -164,7 +163,6 @@ function extractAllEmails(text = "") {
   return [...new Set([...rawSet, ...normSet])];
 }
 
-// ইউজারের সেট করা Gmail অনুযায়ী সঠিক ইউজার খুঁজে বের করা
 async function resolveForwardingUser(candidateEmails, fullText = "") {
   const baseReceivingMail = normalizeEmail(process.env.BASE_GMAIL || "");
   const lowerText = String(fullText || "").toLowerCase();
@@ -252,14 +250,6 @@ function detectServiceBadge(fromHeader = "", subject = "") {
   return "🔐 Verification";
 }
 
-function formatSpacedCode(code = "") {
-  const clean = String(code || "").trim();
-  if (clean.length >= 4 && clean.length <= 8) {
-    return clean.split("").join(" ");
-  }
-  return clean;
-}
-
 async function pollInboxForOtps(bot) {
   if (
     !process.env.GOOGLE_REFRESH_TOKEN ||
@@ -315,7 +305,6 @@ async function pollInboxForOtps(bot) {
     const allText = `${toHeader} ${deliveredToHeader} ${xForwardedForHeader} ${replyToHeader} ${fromHeader} ${subject} ${cleanText} ${rawCombined}`;
     const candidateEmails = extractAllEmails(allText);
 
-    // ১. Gmail Forwarding Confirmation মেইল হলে ইউজার ও Admin উভয় বটে লিংক পাঠানো
     if (isForwardingConfirmationMail(subject, cleanText)) {
       const confirmLink = extractForwardingLink(rawCombined, cleanText);
       const confirmCode = extractForwardingCode(`${subject}\n${cleanText}`);
@@ -352,7 +341,7 @@ async function pollInboxForOtps(bot) {
           (confirmCode
             ? `🔢 <b>Code:</b> <code><b>${escapeHtml(confirmCode)}</b></code>\n`
             : "") +
-          `\n🔗 <b>Confirmation Link</b> <i>(ট্যাপ করে কপি করুন)</i>:\n` +
+          `\n🔗 <b>Confirmation Link</b>:\n` +
           `<code>${escapeHtml(confirmLink)}</code>\n\n` +
           `────────────────────\n` +
           `<i>লিংকটি ব্রাউজারে ওপেন করে Forwarding কনফার্ম করুন।</i>`;
@@ -376,7 +365,6 @@ async function pollInboxForOtps(bot) {
       continue;
     }
 
-    // ২. শুধুমাত্র Telegram ও WhatsApp থেকে আসা মেইল চেক করা; অন্য কোনো সোর্স হলে স্কিপ করা
     if (!isAllowedOtpSource(fromHeader, subject, cleanText)) {
       continue;
     }
@@ -400,23 +388,29 @@ async function pollInboxForOtps(bot) {
     if (telegramId) {
       const serviceTag = escapeHtml(detectServiceBadge(fromHeader, subject));
       const safeOtp = escapeHtml(otpCode);
-      const spacedOtp = escapeHtml(formatSpacedCode(otpCode));
 
       const otpMessage =
         `✅ <b>OTP Received Successfully</b>\n` +
         `<i>${botTitle}</i>\n` +
         `────────────────────\n\n` +
         `🔑 <b>YOUR OTP CODE</b>\n` +
-        `<code><b>${safeOtp}</b></code>\n` +
-        `<pre><b>${spacedOtp}</b></pre>\n\n` +
+        `<b>${safeOtp}</b>\n\n` +
         `📧 <b>Mail:</b> <code>${escapeHtml(matchedAddress)}</code>\n` +
         `🏷️ <b>Source:</b> <b>${serviceTag}</b>\n` +
         `📨 <b>From:</b> <i>${escapeHtml(fromHeader)}</i>\n\n` +
-        `────────────────────\n` +
-        `<i>কপি করতে উপরের কোডে ট্যাপ করুন।</i>`;
+        `────────────────────`;
+
+      const otpButtons = {
+        inline_keyboard: [
+          [{ text: "📋 Copy OTP", callback_data: `otp_copy_${safeOtp}` }],
+        ],
+      };
 
       await bot
-        .sendMessage(telegramId, otpMessage, { parse_mode: "HTML" })
+        .sendMessage(telegramId, otpMessage, {
+          parse_mode: "HTML",
+          reply_markup: otpButtons,
+        })
         .catch(() => {});
     }
   }
