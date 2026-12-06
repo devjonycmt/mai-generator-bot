@@ -185,7 +185,7 @@ function sendDeveloperInfo(chatId) {
     `  ├ 🪪 <b>Name:</b> <b>Jony Islam</b>\n` +
     `  ├ 🏢 <b>Studio:</b> <b>Team Nexa</b> <i>(Creative &amp; Tech)</i>\n` +
     `  └ ⚙️ <b>Craft:</b> <i>Automation · Bots · Web Systems</i>\n\n` +
-    `🟢 <b>Official Connect Channels</b>\n` +
+    `🟢 <b>Official Connect</b>\n` +
     `  ├ 🔵 <b>Facebook:</b> <a href="https://www.facebook.com/jonycmt">facebook.com/jonycmt</a>\n` +
     `  ├ 🩵 <b>Telegram:</b> <a href="https://t.me/team_passivpay_nexa">@team_passivpay_nexa</a>\n` +
     `  └ 🟢 <b>WhatsApp:</b> <code>admin_jony_nexa</code>\n\n` +
