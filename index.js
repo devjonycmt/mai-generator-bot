@@ -742,7 +742,6 @@ async function runBulkGenerate(chatId, user, count = 5) {
     { parse_mode: "HTML" },
   );
 }
-
 async function handleInlineRefreshOtp(query, recordId) {
   const chatId = query.message.chat.id;
   const messageId = query.message.message_id;
@@ -771,7 +770,7 @@ async function handleInlineRefreshOtp(query, recordId) {
   const refreshingText = buildGeneratedMailMessage({
     generatedEmail: record.generated_email,
     otpCode: record.last_otp || null,
-    statusLine: `Refreshing inbox (${formatDhakaTime()})...`,
+    statusLine: `Checking latest OTP (${formatDhakaTime()})...`,
   });
 
   await bot
@@ -783,12 +782,6 @@ async function handleInlineRefreshOtp(query, recordId) {
     })
     .catch(() => {});
 
-  try {
-    await pollInboxForOtps(bot);
-  } catch (err) {
-    console.error("Inline force refresh error:", err.message || err);
-  }
-
   record = (await getEmailRecordById(recordId)) || record;
   const foundOtp = await findLatestOtpForGeneratedMail(record);
 
@@ -797,7 +790,7 @@ async function handleInlineRefreshOtp(query, recordId) {
     otpCode: foundOtp,
     statusLine: foundOtp
       ? `Synced at ${formatDhakaTime()}`
-      : `Checked at ${formatDhakaTime()} · No new OTP`,
+      : `Checked at ${formatDhakaTime()} · Waiting for webhook OTP`,
   });
 
   await bot
@@ -810,7 +803,7 @@ async function handleInlineRefreshOtp(query, recordId) {
     .catch(() => {});
 
   await bot.answerCallbackQuery(query.id, {
-    text: foundOtp ? `🔐 OTP: ${foundOtp}` : "🔄 রিফ্রেশ সম্পন্ন",
+    text: foundOtp ? `🔐 OTP: ${foundOtp}` : "🔄 চেক সম্পন্ন",
     show_alert: false,
   });
 }
