@@ -1,3 +1,5 @@
+const { startOtpWebhookServer } = require("./otpWebhookServer");
+
 require("dotenv").config();
 const TelegramBot = require("node-telegram-bot-api");
 const { generateCaseVariation, normalizeEmail } = require("./emailGenerator");
@@ -1328,4 +1330,5 @@ setInterval(async () => {
   }
 }, pollInterval);
 
+startOtpWebhookServer(bot);
 console.log(`${botName} (Full In-Bot Admin + Broadcast) is running...`);
