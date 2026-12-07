@@ -154,6 +154,19 @@ async function resolveForwardingUser(candidateEmails, fullText = "") {
 }
 
 async function processIncomingMailWebhook(bot, payload) {
+  // Google Cloud Pub/Sub Push format হলে decode করা
+  if (payload && payload.message && payload.message.data) {
+    const decodedStr = Buffer.from(payload.message.data, "base64").toString(
+      "utf8",
+    );
+    const pubsubData = JSON.parse(decodedStr || "{}");
+    return {
+      ok: true,
+      type: "pubsub_push_ack",
+      historyId: pubsubData.historyId || null,
+    };
+  }
+
   const msgId = String(payload.messageId || `gas_${Date.now()}`);
   const alreadyDone = await isMessageProcessed(msgId);
   if (alreadyDone) return { ok: true, skipped: "already_processed" };
@@ -172,7 +185,6 @@ async function processIncomingMailWebhook(bot, payload) {
   const primaryAdminId = adminIds.length > 0 ? adminIds[0] : null;
   const botTitle = escapeHtml(process.env.BOT_NAME || "NEXA Mail OTP Bot");
 
-  // ১. Forwarding Confirmation Link হলে
   if (isForwardingConfirmationMail(subject, bodyText)) {
     const confirmLink = extractForwardingLink(`${subject}\n${bodyText}`);
     const { telegramId: targetUserId, userMail: targetMail } =
@@ -217,7 +229,6 @@ async function processIncomingMailWebhook(bot, payload) {
     return { ok: true, type: "forwarding_link" };
   }
 
-  // ২. OTP কোড বের করা
   const otpCode = payload.otpCode || extractOtpCode(subject, bodyText);
   if (!otpCode) {
     return { ok: true, skipped: "no_otp_found" };
@@ -274,7 +285,7 @@ async function processIncomingMailWebhook(bot, payload) {
 }
 
 function startOtpWebhookServer(bot) {
-  const port = Number(process.env.PORT) || 3000;
+  const port = Number(process.env.PORT) || 8080;
   const secret = process.env.WEBHOOK_SECRET || "nexa_otp_secret_2026";
 
   const server = http.createServer((req, res) => {
@@ -286,14 +297,7 @@ function startOtpWebhookServer(bot) {
       return;
     }
 
-    if (req.method === "POST" && req.url === "/webhook/otp") {
-      const incomingSecret = req.headers["x-webhook-secret"];
-      if (secret && incomingSecret !== secret) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: "Unauthorized" }));
-        return;
-      }
-
+    if (req.method === "POST" && req.url.startsWith("/webhook/otp")) {
       let rawBody = "";
       req.on("data", (chunk) => {
         rawBody += chunk;
@@ -302,6 +306,17 @@ function startOtpWebhookServer(bot) {
       req.on("end", async () => {
         try {
           const parsed = JSON.parse(rawBody || "{}");
+          const isPubSub = Boolean(
+            parsed && parsed.message && parsed.message.data,
+          );
+          const incomingSecret = req.headers["x-webhook-secret"];
+
+          if (!isPubSub && secret && incomingSecret !== secret) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: "Unauthorized" }));
+            return;
+          }
+
           const result = await processIncomingMailWebhook(bot, parsed);
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify(result));
